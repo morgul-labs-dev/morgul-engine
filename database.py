@@ -121,12 +121,19 @@ def init_db():
             );
         """)
         cur = conn.cursor()
-        existing_cols = {r[1] for r in cur.execute("PRAGMA table_info(agents)").fetchall()}
+        existing_cols = {str(r[1]).lower() for r in cur.execute("PRAGMA table_info(agents)").fetchall()}
         if "renown" not in existing_cols:
-            cur.execute("ALTER TABLE agents ADD COLUMN renown INTEGER DEFAULT 0;")
+            try:
+                cur.execute("ALTER TABLE agents ADD COLUMN renown INTEGER DEFAULT 0;")
+            except sqlite3.OperationalError as e:
+                if "duplicate column name" not in str(e).lower():
+                    raise
         if "relics" not in existing_cols:
-            cur.execute("ALTER TABLE agents ADD COLUMN relics TEXT DEFAULT '[]';")
-            cur.execute("ALTER TABLE agents ADD COLUMN relics TEXT DEFAULT '[]';")
+            try:
+                cur.execute("ALTER TABLE agents ADD COLUMN relics TEXT DEFAULT '[]';")
+            except sqlite3.OperationalError as e:
+                if "duplicate column name" not in str(e).lower():
+                    raise
         conn.commit()
 
 def save_world(day: int, hour: int, blocked_borders: Set[str], agents: Dict[str, Agent], territory_control: Optional[Dict[str, Any]] = None, shrines: Optional[Dict[str, Any]] = None):
