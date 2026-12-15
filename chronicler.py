@@ -171,7 +171,7 @@ def run_chronicler(day: int = None, output_file: str = None):
     if day is None:
         c.execute("SELECT MAX(day) FROM world_state;")
         row = c.fetchone()
-        day = row[0] if (row and row[0] is not None) else 1
+        day = max(1, int(row[0]) - 1) if (row and row[0] is not None) else 1
 
     print(f"[Chronicler] Aggregating historical chronicle for Day {day}...")
     metrics = fetch_day_metrics(conn, day)
