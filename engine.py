@@ -834,15 +834,38 @@ class SimulationEngine:
         buyer.add_memory("Found no willing barter partners in the local settlement.", self.day, self.hour)
 
     def _resolve_mating(self, suitor: Agent):
+        REGIONAL_CARRYING_CAPACITY = 1200
+        GLOBAL_CARRYING_CAPACITY = 6000
+        MAX_CHILDREN_PER_AGENT = 6
+
         if getattr(suitor, "is_sterile", False):
             return
         if getattr(suitor, "age", 24.0) < 16.0:
+            return
+        if getattr(suitor, "children_count", 0) >= MAX_CHILDREN_PER_AGENT:
             return
         if suitor.mating_cooldown > 0:
             suitor.add_memory(f"Still recovering from last child ({suitor.mating_cooldown}h remaining).", self.day, self.hour)
             return
         if suitor.energy < 30 or suitor.hunger > 70:
             suitor.add_memory("Too exhausted or starved to pursue a mate.", self.day, self.hour)
+            return
+
+        total_pop = len(self.agents)
+        if total_pop >= GLOBAL_CARRYING_CAPACITY:
+            return
+
+        regional_pop = sum(1 for a in self.agents.values() if a.current_region == suitor.current_region)
+        if regional_pop >= REGIONAL_CARRYING_CAPACITY:
+            suitor.add_memory(f"{suitor.current_region} is overcrowded; settled life leaves no room for more children.", self.day, self.hour)
+            return
+
+        reg_soft = REGIONAL_CARRYING_CAPACITY * 0.70
+        glob_soft = GLOBAL_CARRYING_CAPACITY * 0.75
+        reg_factor = 1.0 if regional_pop <= reg_soft else max(0.0, (REGIONAL_CARRYING_CAPACITY - regional_pop) / (REGIONAL_CARRYING_CAPACITY - reg_soft))
+        glob_factor = 1.0 if total_pop <= glob_soft else max(0.0, (GLOBAL_CARRYING_CAPACITY - total_pop) / (GLOBAL_CARRYING_CAPACITY - glob_soft))
+        conception_chance = reg_factor * glob_factor
+        if conception_chance < 1.0 and random.random() > conception_chance:
             return
 
         candidates = [
@@ -857,13 +880,14 @@ class SimulationEngine:
             and a.hunger < 75
             and getattr(a, "age", 24.0) >= 16.0
             and not getattr(a, "is_sterile", False)
+            and getattr(a, "children_count", 0) < MAX_CHILDREN_PER_AGENT
         ]
 
         if not candidates:
             suitor.add_memory("Looked for an eligible partner nearby, but found none.", self.day, self.hour)
             return
 
-        target = candidates[0]
+        target = random.choice(candidates)
         mating_approved = False
         dowry_item = None
         dowry_qty = 0
@@ -904,8 +928,8 @@ class SimulationEngine:
         if mating_approved:
             suitor.energy = max(0, suitor.energy - 25)
             target.energy = max(0, target.energy - 25)
-            suitor.mating_cooldown = 120
-            target.mating_cooldown = 120
+            suitor.mating_cooldown = 240
+            target.mating_cooldown = 240
             suitor.children_count += 1
             target.children_count += 1
 
