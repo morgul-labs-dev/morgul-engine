@@ -1,3 +1,12 @@
+## [1.4.0] - 2026-12-15
+
+### Added
+- Regional (`1,200`) and global (`6,000`) carrying-capacity birth damping in `_resolve_mating` (`engine.py`) with linear conception scaling above 70% regional and 75% global capacity, a `6`-child per-agent cap, randomized candidate selection, and a `240`-hour mating cooldown.
+- Agent `renown`, `relics`, and `children_count` tracking alongside 15-day shrine integrity streaks, relic forging/looting, and chronicle automation (`chronicler.py`).
+
+### Fixed
+- Defaulted `chronicler.py` `--day` fallback to the latest completed solar day (`max(1, current_day - 1)`) so daily chronicles generate cleanly without manual day arguments.
+
 ## [1.3.0] - 2026-12-01
 ### Added
 - Immutable `agent_id` generation on `Agent` (`models.py`) with SQLite schema auto-migration, upsert persistence, and loading (`database.py`).
