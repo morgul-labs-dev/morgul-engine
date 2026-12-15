@@ -120,6 +120,13 @@ def init_db():
                 details TEXT NOT NULL
             );
         """)
+        cur = conn.cursor()
+        existing_cols = {r[1] for r in cur.execute("PRAGMA table_info(agents)").fetchall()}
+        if "renown" not in existing_cols:
+            cur.execute("ALTER TABLE agents ADD COLUMN renown INTEGER DEFAULT 0;")
+        if "relics" not in existing_cols:
+            cur.execute("ALTER TABLE agents ADD COLUMN relics TEXT DEFAULT '[]';")
+            cur.execute("ALTER TABLE agents ADD COLUMN relics TEXT DEFAULT '[]';")
         conn.commit()
 
 def save_world(day: int, hour: int, blocked_borders: Set[str], agents: Dict[str, Agent], territory_control: Optional[Dict[str, Any]] = None, shrines: Optional[Dict[str, Any]] = None):
@@ -150,8 +157,8 @@ def save_world(day: int, hour: int, blocked_borders: Set[str], agents: Dict[str,
                     personality, heat_tolerance, cold_tolerance, attractiveness,
                     hunger, energy, health, mating_cooldown, children_count,
                     is_rogue, inventory, relationships, parents, generation,
-                    piety, ambition, dread, age, agent_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    piety, ambition, dread, age, agent_id, renown, relics
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     age=excluded.age,
                     agent_id=COALESCE(agents.agent_id, excluded.agent_id),
@@ -171,7 +178,9 @@ def save_world(day: int, hour: int, blocked_borders: Set[str], agents: Dict[str,
                     generation=excluded.generation,
                     piety=excluded.piety,
                     ambition=excluded.ambition,
-                    dread=excluded.dread;
+                    dread=excluded.dread,
+                    renown=excluded.renown,
+                    relics=excluded.relics;
             """, (
                 agent.name, getattr(agent, "gender", "M"),
                 agent.birth_region, agent.current_region,
@@ -183,11 +192,14 @@ def save_world(day: int, hour: int, blocked_borders: Set[str], agents: Dict[str,
                 json.dumps(agent.inventory),
                 json.dumps(getattr(agent, "relationships", {})),
                 json.dumps(getattr(agent, "parents", [])),
-                getattr(agent, "generation", 1),                getattr(agent, "piety", 50),
+                getattr(agent, "generation", 1),
+                getattr(agent, "piety", 50),
                 getattr(agent, "ambition", 50),
                 getattr(agent, "dread", 10),
                 getattr(agent, "age", 24.0),
                 getattr(agent, "agent_id", None),
+                int(getattr(agent, "renown", 0) or 0),
+                json.dumps(getattr(agent, "relics", []) or []),
             ))
             
         conn.commit()
@@ -300,17 +312,38 @@ def load_world() -> Optional[Dict[str, Any]]:
             else:
                 agent.relationships = {}
 
-            cur2 = conn.cursor()
-            cur2.execute("""
-                SELECT memory_text FROM agent_memories
-                WHERE agent_name = ?
-                ORDER BY id DESC
-                LIMIT 12;
-            """, (agent.name,))
-            mem_rows = cur2.fetchall()
-            agent.memories = [m["memory_text"] for m in reversed(mem_rows)]
+            if "renown" in row.keys() and row["renown"] is not None:
+                agent.renown = int(row["renown"])
+            else:
+                agent.renown = 0
 
+            if "relics" in row.keys() and row["relics"]:
+                try:
+                    loaded_relics = json.loads(row["relics"])
+                    agent.relics = loaded_relics if isinstance(loaded_relics, list) else []
+                except Exception:
+                    agent.relics = []
+            else:
+                agent.relics = []
+
+            agent.memories = []
             agents[agent.name] = agent
+
+        if agents:
+            mem_cur = conn.cursor()
+            mem_cur.execute("""
+                SELECT agent_name, memory_text
+                FROM agent_memories
+                WHERE id > COALESCE((SELECT MAX(id) FROM agent_memories), 0) - 250000
+                ORDER BY id DESC;
+            """)
+            mem_map = {name: [] for name in agents}
+            for m_row in mem_cur:
+                a_name = m_row["agent_name"]
+                if a_name in mem_map and len(mem_map[a_name]) < 12:
+                    mem_map[a_name].append(m_row["memory_text"])
+            for a_name, m_list in mem_map.items():
+                agents[a_name].memories = list(reversed(m_list))
 
         import seeds
         initial_pop = seeds.get_initial_population()
@@ -319,8 +352,7 @@ def load_world() -> Optional[Dict[str, Any]]:
                 if seed_agent.name not in agents:
                     agents[seed_agent.name] = seed_agent
                     print(f"✨ New Lore Inhabitant arrived: {seed_agent.name} in {seed_agent.current_region}")
-
-        save_world(day, hour, blocked_borders, agents, territory_control, shrines)
+            save_world(day, hour, blocked_borders, agents, territory_control, shrines)
 
         return {
             "day": day,

@@ -152,8 +152,10 @@ class WorldManager:
         agents_data = []
         for a in self.engine.agents.values():
             guild_name = FACTION_ORIGINS.get(a.birth_region, "Unaligned")
+            relics_list = list(getattr(a, "relics", None) or [])
             agents_data.append({
                 "id": a.name,
+                "agent_id": getattr(a, "agent_id", a.name),
                 "name": a.name,
                 "gender": getattr(a, "gender", "M"),
                 "generation": getattr(a, "generation", 1),
@@ -180,6 +182,9 @@ class WorldManager:
                 "cold_tolerance": getattr(a, "cold_tolerance", 50),
                 "attractiveness": getattr(a, "attractiveness", 50),
                 "children_count": getattr(a, "children_count", 0),
+                "renown": int(getattr(a, "renown", 0) or 0),
+                "relics": relics_list,
+                "relic_count": len(relics_list),
                 "inventory": a.inventory,
                 "relationships": getattr(a, "relationships", {}),
                 "social_ties": getattr(a, "relationships", {}),
@@ -193,6 +198,7 @@ class WorldManager:
             "tick_delay": self.tick_delay_seconds
         }
         return {
+            "version": __version__,
             "meta": clock_data,
             "clock": clock_data,
             "regions": list(REGIONS.keys()),

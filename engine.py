@@ -1,4 +1,4 @@
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 CONTINENT_LORE = {
     "Boreas": "Frozen northern crags rich in iron and coal, home to hardened miners and austere cliff clans.",
@@ -389,7 +389,8 @@ class SimulationEngine:
             ]
 
         def get_combat_contribution(agent, is_raider_faction):
-            base = (agent.health * 0.7) + (agent.energy * 0.3)
+            relic_bonus = sum(int(r.get("combat_bonus", 20)) for r in (getattr(agent, "relics", None) or []))
+            base = (agent.health * 0.7) + (agent.energy * 0.3) + relic_bonus
             if is_raider_faction or "Raider" in agent.name or getattr(agent, "social_class", "") == "Marauder":
                 return base * 0.70
             return base
@@ -453,6 +454,31 @@ class SimulationEngine:
                 r.current_region = origin_reg  # Return home with booty
                 r.add_memory(f"Victorious raid upon {target_reg}! Sacked their stores and crushed defenses.", self.day, self.hour)
 
+            # Loot shrine relics held by defenders in target_reg
+            victor_leader = raider_agents[0]
+            looted_any = False
+            for d in defenders:
+                d_relics = getattr(d, "relics", None) or []
+                if d_relics:
+                    for rel in list(d_relics):
+                        rel_copy = dict(rel)
+                        rel_copy["last_bearer"] = victor_leader.name
+                        rel_copy["looted_day"] = self.day
+                        victor_leader.relics = list(getattr(victor_leader, "relics", None) or []) + [rel_copy]
+                        looted_any = True
+                        self.log(f"⚔️ RELIC LOOTED: {victor_leader.name} seized {rel_copy.get('name', 'Ancient Relic')} (+{rel_copy.get('combat_bonus', 20)} PWR) from {d.name} during the sack of {target_reg}!")
+                        if hasattr(victor_leader, "add_renown"):
+                            victor_leader.add_renown(15, f"looted {rel_copy.get('name', 'a shrine relic')}", self.day, self.hour)
+                        if hasattr(victor_leader, "add_memory"):
+                            victor_leader.add_memory(f"Looted relic '{rel_copy.get('name', 'Ancient Relic')}' after defeating {d.name} in {target_reg}.", self.day, self.hour)
+                    d.relics = []
+            if looted_any:
+                for d in defenders:
+                    d.relics = []
+
+            if hasattr(victor_leader, "add_renown"):
+                victor_leader.add_renown(10, f"victorious raid on {target_reg}", self.day, self.hour)
+
             # Territory Hegemony Shift
             target_territory["influence"] -= 35
             self.log(f"🔥 SACK OF {target_reg.upper()}: {raid['leader_name']}'s war party stormed {target_reg}! Defenses routed.")
@@ -462,11 +488,12 @@ class SimulationEngine:
                 shrine = self.shrines[target_reg]
                 dmg_shrine = 45 if (raider_is_wasteland or target_territory["influence"] <= 0) else 30
                 shrine["progress"] = max(0, shrine.get("progress", 100) - dmg_shrine)
+                shrine["streak_days"] = 0
                 if shrine["progress"] <= 0:
                     self.log(f"💥 MONUMENT RAZED: {raid['leader_name']}'s raiders toppled {shrine['name']} in {target_reg}!")
                     del self.shrines[target_reg]
                 else:
-                    self.log(f"🏚️ SHRINE DESECRATED: Raiders damaged {shrine['name']} in {target_reg} ({shrine['progress']}% intact).")
+                    self.log(f"🏚️ SHRINE DESECRATED: Raiders damaged {shrine['name']} in {target_reg} ({shrine['progress']}% intact); streak reset.")
             
             native_guild = FACTION_ORIGINS.get(target_reg, conquering_guild)
             # Check for Complete Annexation or Native Liberation
@@ -1030,6 +1057,78 @@ class SimulationEngine:
             else:
                 self.log(f"✨ HOLY GROUND: {agent.name} began raising {shrine_name} in devotion to the heavens in {reg}!")
 
+    def _update_shrine_streaks_and_relics(self):
+        """Tracks consecutive 100% integrity days per shrine and spawns a relic at 15 days."""
+        relic_templates = {
+            "celestial": [
+                "Aegis of Dawn",
+                "Sunforged Astrolabe",
+                "Censer of the High Obelisk",
+                "Mantle of Quiet Stars",
+            ],
+            "heretic": [
+                "Brand of the Crimson Altar",
+                "Chalice of Severed Oaths",
+                "Scythe of Ash & Iron",
+                "Lantern of Unbound Hunger",
+            ],
+        }
+        for reg, shrine in list(self.shrines.items()):
+            progress = shrine.get("progress", 0)
+            streak = int(shrine.get("streak_days", 0) or 0)
+            if progress >= 100:
+                streak += 1
+            else:
+                streak = 0
+            shrine["streak_days"] = streak
+
+            if streak >= 15 and not shrine.get("relic_spawned"):
+                stype = shrine.get("type", "celestial")
+                pool = relic_templates.get(stype, relic_templates["celestial"])
+                idx = (abs(hash(f"{reg}:{shrine.get('name', '')}:{self.day}")) + streak) % len(pool)
+                relic_name = f"{pool[idx]} ({reg})"
+                relic_obj = {
+                    "name": relic_name,
+                    "origin_region": reg,
+                    "shrine_name": shrine.get("name", "Shrine"),
+                    "shrine_type": stype,
+                    "combat_bonus": 20,
+                    "spawned_day": self.day,
+                }
+                builder_name = shrine.get("builder")
+                bearer = self.agents.get(builder_name) if builder_name and self.agents.get(builder_name, None) and self.agents[builder_name].health > 0 else None
+                if not bearer:
+                    regional_living = [a for a in self.agents.values() if a.current_region == reg and a.health > 0]
+                    if regional_living:
+                        bearer = max(regional_living, key=lambda a: (getattr(a, "renown", 0), a.health))
+
+                if bearer:
+                    bearer.relics = list(getattr(bearer, "relics", None) or []) + [relic_obj]
+                    if hasattr(bearer, "add_renown"):
+                        bearer.add_renown(10, f"consecrated {relic_name}", self.day, self.hour)
+                    if hasattr(bearer, "add_memory"):
+                        bearer.add_memory(f"Received shrine relic '{relic_name}' (+20 combat power) after 15 days of shrine sanctity.", self.day, self.hour)
+                    shrine["relic_spawned"] = True
+                    shrine["relic_name"] = relic_name
+                    shrine["relic_bearer"] = bearer.name
+                    self.log(f"🏛️ RELIC FORGED: {relic_name} (+20 combat power) manifested in {reg} and passed to {bearer.name}!")
+
+    def _prune_stale_relationships(self):
+        """Keeps agent relationship dicts bounded in long-running simulations."""
+        living_names = set(self.agents.keys())
+        for agent in self.agents.values():
+            rels = getattr(agent, "relationships", None)
+            if not isinstance(rels, dict) or len(rels) <= 40:
+                continue
+            kept = {
+                k: v for k, v in rels.items()
+                if k in living_names and abs(int(v)) > 15
+            }
+            if len(kept) > 60:
+                sorted_items = sorted(kept.items(), key=lambda kv: abs(int(kv[1])), reverse=True)[:60]
+                kept = dict(sorted_items)
+            agent.relationships = kept
+
     def _apply_shrine_auras(self):
         """Completed shrines radiate passive regional effects each hour."""
         for reg, shrine in list(self.shrines.items()):
@@ -1051,6 +1150,8 @@ class SimulationEngine:
             completed_day = self.day
             self.hour = 0
             self.day += 1
+            self._update_shrine_streaks_and_relics()
+            self._prune_stale_relationships()
             for a in self.agents.values():
                 if hasattr(a, "decay_daily"):
                     a.decay_daily()

@@ -60,7 +60,9 @@ class Agent:
         ambition: int = 50,
         dread: int = 10,
         age: float = 24.0,
-        agent_id: Optional[str] = None
+        agent_id: Optional[str] = None,
+        renown: int = 0,
+        relics: Optional[List[Dict[str, Any]]] = None
     ):
         self.agent_id = agent_id or f"ag_{uuid.uuid4().hex[:10]}"
         self.name = name
@@ -92,6 +94,8 @@ class Agent:
         # Reproduction trackers
         self.mating_cooldown = 0
         self.children_count = 0
+        self.renown = int(renown or 0)
+        self.relics: List[Dict[str, Any]] = list(relics) if relics else []
 
         # Social Graph: { "Other_Agent_Name": score (-100 to 100) }
         self.relationships: Dict[str, int] = {}
@@ -100,6 +104,13 @@ class Agent:
         self.memories: List[str] = [
             f"Born in {birth_region} as a {social_class} class {role}."
         ]
+
+    def add_renown(self, amount: int, reason: str, day: int, hour: int):
+        if not amount:
+            return
+        self.renown = max(0, int(getattr(self, "renown", 0)) + int(amount))
+        if hasattr(self, "add_memory"):
+            self.add_memory(f"Gained +{int(amount)} renown ({reason}). Total renown: {self.renown}.", day, hour)
 
     @property
     def region_id(self) -> str:
